@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Labyrinth Ball Maze</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; display: grid; place-items: center;
+    padding: 22px; color: #f4f7fb; font-family: system-ui, sans-serif;
+    background: radial-gradient(circle at top, #24364b, #101923 65%);
+  }
+  .game { width: min(960px, 100%); }
+  header { display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; margin-bottom:14px; }
+  h1 { font-size: clamp(1.35rem, 4vw, 2rem); margin:0; letter-spacing:.02em; }
+  .stats { display:flex; gap:10px; }
+  .stat { background:#1c2a39; border:1px solid #34485d; border-radius:12px; padding:8px 13px; color:#cbd8e5; font-size:.9rem; }
+  .stat strong { color:white; margin-left:5px; font-variant-numeric:tabular-nums; }
+  .board-wrap { background:#1b2937; border:1px solid #43576a; border-radius:20px; padding:12px; box-shadow:0 22px 60px #0008; }
+  canvas { display:block; width:100%; height:auto; border-radius:12px; background:#ead9b8; touch-action:none; }
+  .controls { display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin-top:14px; }
+  button { border:0; border-radius:11px; padding:11px 16px; color:#10202c; background:#9ce5c2; font-weight:750; cursor:pointer; }
+  button.secondary { background:#304457; color:#f1f6fb; border:1px solid #50677d; }
+  button:disabled { opacity:.55; cursor:not-allowed; }
+  #status { flex:1; min-width:220px; color:#c7d4df; font-size:.92rem; }
+  .hint { color:#9fb0c0; line-height:1.5; font-size:.88rem; margin:12px 3px 0; }
+  .overlay { position:fixed; inset:0; display:none; place-items:center; padding:20px; background:#07111dcc; }
+  .overlay.show { display:grid; }
+  .modal { width:min(390px,100%); text-align:center; padding:26px; background:#1c2b3a; border:1px solid #52697e; border-radius:18px; box-shadow:0 20px 60px #0009; }
+  .modal h2 { margin:0 0 8px; }
+  .modal p { color:#c2d0dc; line-height:1.5; }
+</style>
+</head>
+<body>
+<main class="game">
+  <header>
+    <h1>⚪ Labyrinth Ball Maze</h1>
+    <div class="stats">
+      <div class="stat">TIME <strong id="time">00:00</strong></div>
+      <div class="stat">STATUS <strong id="level">Level 1</strong></div>
+    </div>
+  </header>
+  <div class="board-wrap">
+    <canvas id="maze" width="800" height="500" aria-label="2D labyrinth maze game"></canvas>
+  </div>
+  <div class="controls">
+    <button id="tiltBtn">Enable phone tilt</button>
+    <button id="restartBtn" class="secondary">Restart maze</button>
+    <span id="status" role="status">Press “Enable phone tilt”, then gently tilt your phone.</span>
+  </div>
+  <p class="hint">Tip: Open this page on your phone over HTTPS. On iPhone, allow motion access when asked. The ball starts at the bottom-left; guide it through the corridors to the glowing centre without falling into a hole.</p>
+</main>
+
+<div class="overlay" id="overlay">
+  <div class="modal">
+    <h2 id="resultTitle">You made it!</h2>
+    <p id="resultText">You reached the centre of the maze.</p>
+    <button id="playAgain">Play again</button>
+  </div>
+</div>
+
+<script>
+(() => {
+  const canvas = document.getElementById('maze');
+  const ctx = canvas.getContext('2d');
+  const statusEl = document.getElementById('status');
+  const timeEl = document.getElementById('time');
+  const overlay = document.getElementById('overlay');
+  const resultTitle = document.getElementById('resultTitle');
+  const resultText = document.getElementById('resultText');
+
+  // The board uses a fixed 800 x 500 coordinate system.
+  const W = 800, H = 500;
+  const walls = [
+    // Outer frame
+    {x:18,y:18,w:764,h:14},{x:18,y:468,w:764,h:14},
+    {x:18,y:18,w:14,h:464},{x:768,y:18,w:14,h:464},
+    // Maze corridors: the gaps between these walls form the route.
+    {x:145,y:32,w:14,h:290},
+    {x:145,y:322,w:155,h:14},
+    {x:286,y:110,w:14,h:226},
+    {x:286,y:110,w:165,h:14},
+    {x:437,y:110,w:14,h:145},
+    {x:437,y:241,w:175,h:14},
+    {x:598,y:145,w:14,h:110},
+    {x:598,y:145,w:135,h:14},
+    {x:719,y:145,w:14,h:220},
+    {x:590,y:351,w:143,h:14},
+    {x:590,y:351,w:14,h:105},
+    {x:425,y:442,w:179,h:14},
+    {x:425,y:351,w:14,h:105},
+    {x:300,y:351,w:139,h:14},
+    {x:300,y:351,w:14,h:65},
+    {x:145,y:402,w:169,h:14},
+    {x:145,y:402,w:14,h:66},
+    // Small internal turns
+    {x:80,y:170,w:65,h:13},
+    {x:205,y:65,w:13,h:90},
+    {x:350,y:180,w:13,h:61},
+    {x:500,y:32,w:13,h:75},
+    {x:500,y:255,w:13,h:65},
+    {x:650,y:270,w:13,h:81},
+    {x:365,y:300,w:72,h:13}
+  ];
+  const holes = [
+    {x:92,y:265,r:15},{x:230,y:205,r:14},{x:365,y:70,r:14},
+    {x:520,y:190,r:15},{x:680,y:410,r:15},{x:365,y:390,r:14},
+    {x:665,y:85,r:13}
+  ];
+  const start = {x:72,y:425};
+  const goal = {x:400,y:275};
+  let ball = {x:start.x,y:start.y,vx:0,vy:0,r:10};
+  let tiltX = 0, tiltY = 0, tiltEnabled = false;
+  let startedAt = performance.now(), finished = false, animationId;
+  let lastTime = performance.now();
+
+  function roundedRect(x,y,w,h,r) {
+    ctx.beginPath(); ctx.roundRect(x,y,w,h,r); ctx.fill();
+  }
+  function draw() {
+    ctx.clearRect(0,0,W,H);
+    // Board surface
+    const bg = ctx.createLinearGradient(0,0,W,H);
+    bg.addColorStop(0,'#f5e7c9'); bg.addColorStop(1,'#d9c39b');
+    ctx.fillStyle=bg; ctx.fillRect(0,0,W,H);
+    // Subtle board texture
+    ctx.strokeStyle='rgba(120,88,48,.09)'; ctx.lineWidth=1;
+    for(let y=48;y<H;y+=24){ctx.beginPath();ctx.moveTo(35,y);ctx.lineTo(765,y);ctx.stroke();}
+    // Goal glow and target
+    const glow=ctx.createRadialGradient(goal.x,goal.y,5,goal.x,goal.y,55);
+    glow.addColorStop(0,'rgba(57,190,133,.38)'); glow.addColorStop(1,'rgba(57,190,133,0)');
+    ctx.fillStyle=glow;ctx.beginPath();ctx.arc(goal.x,goal.y,55,0,Math.PI*2);ctx.fill();
+    ctx.fillStyle='#2b9b70';ctx.beginPath();ctx.arc(goal.x,goal.y,24,0,Math.PI*2);ctx.fill();
+    ctx.strokeStyle='#eafff4';ctx.lineWidth=3;ctx.beginPath();ctx.arc(goal.x,goal.y,17,0,Math.PI*2);ctx.stroke();
+    ctx.fillStyle='#eafff4';ctx.font='bold 12px system-ui';ctx.textAlign='center';ctx.fillText('GOAL',goal.x,goal.y+4);
+    // Holes
+    holes.forEach(h=>{
+      ctx.fillStyle='#b9a27d';ctx.beginPath();ctx.arc(h.x,h.y,h.r+3,0,Math.PI*2);ctx.fill();
+      ctx.fillStyle='#352f2a';ctx.beginPath();ctx.arc(h.x,h.y,h.r,0,Math.PI*2);ctx.fill();
+      ctx.strokeStyle='#79634b';ctx.lineWidth=2;ctx.stroke();
+      ctx.fillStyle='rgba(255,255,255,.12)';ctx.beginPath();ctx.arc(h.x-4,h.y-5,4,0,Math.PI*2);ctx.fill();
+    });
+    // Walls with bevel effect
+    walls.forEach(w=>{
+      ctx.fillStyle='#76583d';roundedRect(w.x,w.y,w.w,w.h,4);
+      ctx.fillStyle='#b88c5d';roundedRect(w.x+2,w.y+2,Math.max(1,w.w-4),Math.max(1,w.h-4),3);
+      ctx.fillStyle='rgba(255,239,202,.45)';
+      if(w.w>w.h){ctx.fillRect(w.x+5,w.y+3,w.w-10,2);} else {ctx.fillRect(w.x+3,w.y+5,2,w.h-10);}
+    });
+    // Start marker
+    ctx.fillStyle='#2d8fc4';ctx.beginPath();ctx.arc(start.x,start.y,16,0,Math.PI*2);ctx.fill();
+    ctx.fillStyle='white';ctx.font='bold 10px system-ui';ctx.textAlign='center';ctx.fillText('START',start.x,start.y+3);
+    // Ball shadow and metallic ball
+    ctx.fillStyle='rgba(40,32,22,.25)';ctx.beginPath();ctx.ellipse(ball.x+4,ball.y+6,ball.r+2,ball.r*.7,0,0,Math.PI*2);ctx.fill();
+    const metal=ctx.createRadialGradient(ball.x-4,ball.y-5,1,ball.x,ball.y,ball.r+3);
+    metal.addColorStop(0,'#ffffff');metal.addColorStop(.25,'#dce5eb');metal.addColorStop(.65,'#8796a2');metal.addColorStop(1,'#3d4b56');
+    ctx.fillStyle=metal;ctx.beginPath();ctx.arc(ball.x,ball.y,ball.r,0,Math.PI*2);ctx.fill();
+    ctx.strokeStyle='#52616d';ctx.lineWidth=1;ctx.stroke();
+    ctx.fillStyle='rgba(255,255,255,.8)';ctx.beginPath();ctx.arc(ball.x-3,ball.y-4,2.5,0,Math.PI*2);ctx.fill();
+  }
+
+  function circleHitsRect(cx,cy,r,w){
+    const px=Math.max(w.x,Math.min(cx,w.x+w.w));
+    const py=Math.max(w.y,Math.min(cy,w.y+w.h));
+    const dx=cx-px,dy=cy-py;
+    return dx*dx+dy*dy<r*r;
+  }
+  function update(dt){
+    if(finished)return;
+    // Tilt values are normalized and smoothed to avoid sudden jumps.
+    const ax=tiltEnabled ? tiltX : 0;
+    const ay=tiltEnabled ? tiltY : 0;
+    ball.vx += ax*dt*950;
+    ball.vy += ay*dt*950;
+    const friction=Math.pow(.985,dt*60);
+    ball.vx*=friction;ball.vy*=friction;
+    const speed=Math.hypot(ball.vx,ball.vy),maxSpeed=260;
+    if(speed>maxSpeed){ball.vx=ball.vx/speed*maxSpeed;ball.vy=ball.vy/speed*maxSpeed;}
+    const oldX=ball.x,oldY=ball.y;
+    ball.x+=ball.vx*dt;ball.y+=ball.vy*dt;
+    for(const wall of walls){
+      if(circleHitsRect(ball.x,ball.y,ball.r,wall)){
+        ball.x=oldX;ball.y=oldY;ball.vx*=-.18;ball.vy*=-.18;
+      }
+    }
+    // Falling into a hole
+    for(const h of holes){
+      if(Math.hypot(ball.x-h.x,ball.y-h.y)<h.r-2){
+        finished=true;showResult('Oh no! The ball fell in.','Try again and steer around the dark holes.');return;
+      }
+    }
+    if(Math.hypot(ball.x-goal.x,ball.y-goal.y)<22){
+      finished=true;showResult('Maze completed! 🎉','You guided the metal ball into the centre.');return;
+    }
+    // Safety clamp to the board
+    ball.x=Math.max(42,Math.min(758,ball.x));ball.y=Math.max(42,Math.min(458,ball.y));
+  }
+  function showResult(title,message){
+    resultTitle.textContent=title;resultText.textContent=message;overlay.classList.add('show');
+  }
+  function formatTime(ms){
+    const sec=Math.floor(ms/1000);return String(Math.floor(sec/60)).padStart(2,'0')+':'+String(sec%60).padStart(2,'0');
+  }
+  function loop(now){
+    const dt=Math.min((now-lastTime)/1000,.032);lastTime=now;
+    update(dt);draw();
+    if(!finished)timeEl.textContent=formatTime(now-startedAt);
+    animationId=requestAnimationFrame(loop);
+  }
+  function restart(){
+    ball={x:start.x,y:start.y,vx:0,vy:0,r:10};finished=false;startedAt=performance.now();
+    overlay.classList.remove('show');timeEl.textContent='00:00';lastTime=performance.now();
+    statusEl.textContent=tiltEnabled?'Tilt your phone gently to roll the ball.':'Enable phone tilt to begin.';
+  }
+  async function enableTilt(){
+    try{
+      if(typeof DeviceOrientationEvent==='undefined'){
+        statusEl.textContent='This device or browser does not provide tilt sensors.';return;
+      }
+      if(typeof DeviceOrientationEvent.requestPermission==='function'){
+        const permission=await DeviceOrientationEvent.requestPermission();
+        if(permission!=='granted'){statusEl.textContent='Motion permission was not granted.';return;}
+      }
+      window.addEventListener('deviceorientation',event=>{
+        if(event.gamma!==null && event.beta!==null){
+          // gamma: left/right tilt; beta: forward/back tilt.
+          tiltX=Math.max(-1,Math.min(1,event.gamma/28));
+          tiltY=Math.max(-1,Math.min(1,event.beta/28));
+        }
+      },true);
+      tiltEnabled=true;
+      statusEl.textContent='Tilt enabled! Hold your phone flat, then tilt gently.';
+      document.getElementById('tiltBtn').textContent='Tilt enabled ✓';
+    }catch(error){
+      statusEl.textContent='Could not enable motion sensors. Check browser permissions and use HTTPS.';
+    }
+  }
+  document.getElementById('tiltBtn').addEventListener('click',enableTilt);
+  document.getElementById('restartBtn').addEventListener('click',restart);
+  document.getElementById('playAgain').addEventListener('click',restart);
+  draw();animationId=requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
